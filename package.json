@@ -1,0 +1,36 @@
+{
+  "name": "pi-language-zh",
+  "version": "0.1.0",
+  "description": "Pi 扩展:每轮向 system prompt 尾部注入一段中文近因,正文取自共享纪律 SSOT,与 DSH/freehand 同源。",
+  "license": "MIT",
+  "author": "lws2004",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "language",
+    "chinese",
+    "i18n"
+  ],
+  "files": [
+    "extensions",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/language-zh.ts"
+    ]
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
