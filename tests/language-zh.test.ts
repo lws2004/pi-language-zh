@@ -3,60 +3,121 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import languageZh from "../extensions/language-zh.ts";
+import languageZh, {
+	DRIFT_CUSTOM_TYPE,
+	DRIFT_REMINDER,
+	isDrifted,
+} from "../extensions/language-zh.ts";
 
 const SSOT = join(homedir(), ".agents", "discipline", "global-discipline.md");
 
 function ssotNearHint(): string {
-  const lines = readFileSync(SSOT, "utf8").split("\n");
-  const start = lines.indexOf("<!-- near-hint:start -->");
-  for (const raw of lines.slice(start + 1)) {
-    const line = raw.trim();
-    if (line === "<!-- near-hint:end -->") break;
-    if (!line || line.startsWith("<!--")) continue;
-    return line;
-  }
-  return "";
+	const lines = readFileSync(SSOT, "utf8").split("\n");
+	const start = lines.indexOf("<!-- near-hint:start -->");
+	const body: string[] = [];
+	for (const raw of lines.slice(start + 1)) {
+		const line = raw.trim();
+		if (line === "<!-- near-hint:end -->") break;
+		if (!line || line.startsWith("<!--")) continue;
+		body.push(line);
+	}
+	return body.join("\n");
 }
 
 function loadExtension() {
-  let handler: ((event: any, ctx: any) => any) | undefined;
-  languageZh({
-    on(evt: string, fn: any) {
-      if (evt === "before_agent_start") handler = fn;
-      return () => {};
-    },
-  } as any);
-  return handler;
+	const hooks: Record<string, ((event: any, ctx: any) => any)[]> = {};
+	languageZh({
+		on(evt: string, fn: any) {
+			(hooks[evt] ||= []).push(fn);
+			return () => {};
+		},
+	} as any);
+	return hooks;
 }
 
-test("导出为默认函数, 注册 before_agent_start hook", () => {
-  assert.equal(typeof languageZh, "function");
-  assert.equal(typeof loadExtension(), "function");
+function firstHook(hooks: Record<string, ((event: any, ctx: any) => any)[]>, name: string) {
+	return hooks[name]?.[0];
+}
+
+const driftText = "Let me check the parser again. The current implementation seems wrong because it drops trailing tokens, and I need to verify how the caller handles the fallback path in that case.";
+const okText = "我先看一下解析器的实现，当前看起来有问题：它会丢掉尾部 token。需要确认调用方在 fallback 路径下怎么处理，然后再决定改哪里。";
+
+test("导出为默认函数, 注册 before_agent_start 与 context hook", () => {
+	assert.equal(typeof languageZh, "function");
+	const hooks = loadExtension();
+	assert.equal(typeof firstHook(hooks, "before_agent_start"), "function");
+	assert.equal(typeof firstHook(hooks, "context"), "function");
 });
 
-test("hook 把 SSOT 近因写入 sections.language_near", () => {
-  const handler = loadExtension()!;
-  const event: any = { systemPromptOptions: { sections: {} } };
-  handler(event, {});
-  const expected = ssotNearHint() || "请用中文进行全部思考与回复(包括内部推理),不要用英文句子或英文推理;代码、命令、路径、专名、数字除外。";
-  assert.equal(event.systemPromptOptions.sections.language_near, expected);
-  assert.ok(event.systemPromptOptions.sections.language_near.includes("中文"));
+test("近因从 SSOT 读出整块正文(不能只取首行标签)", () => {
+	const hooks = loadExtension();
+	const handler = firstHook(hooks, "before_agent_start")!;
+	const event: any = { systemPromptOptions: { sections: {} } };
+	handler(event, {});
+	const hint = event.systemPromptOptions.sections.language_near;
+	assert.equal(hint, ssotNearHint());
+	assert.ok(hint.includes("中文"), "近因必须含中文指令");
+	assert.ok(hint.includes("漂移"), "近因必须含漂移纠正句");
 });
 
-test("hook 不注入 message、不替换 systemPrompt(避免历史漂移与 cache miss)", () => {
-  const handler = loadExtension()!;
-  const event: any = { systemPromptOptions: { sections: {} } };
-  const ret = handler(event, {});
-  assert.equal(ret, undefined, "handler 应无返回值");
-  assert.deepEqual(Object.keys(event.systemPromptOptions.sections), ["language_near"]);
-  assert.equal((event as any).message, undefined);
+test("before_agent_start 不注入 message、不替换 systemPrompt", () => {
+	const handler = firstHook(loadExtension(), "before_agent_start")!;
+	const event: any = { systemPromptOptions: { sections: {} } };
+	const ret = handler(event, {});
+	assert.equal(ret, undefined, "handler 应无返回值");
+	assert.deepEqual(Object.keys(event.systemPromptOptions.sections), ["language_near"]);
 });
 
 test("hook 幂等: 重复触发 sections 仍只有一个键", () => {
-  const handler = loadExtension()!;
-  const event: any = { systemPromptOptions: { sections: {} } };
-  handler(event, {});
-  handler(event, {});
-  assert.equal(Object.keys(event.systemPromptOptions.sections).length, 1);
+	const handler = firstHook(loadExtension(), "before_agent_start")!;
+	const event: any = { systemPromptOptions: { sections: {} } };
+	handler(event, {});
+	handler(event, {});
+	assert.equal(Object.keys(event.systemPromptOptions.sections).length, 1);
+});
+
+test("isDrifted: 英文思考判漂移, 中文思考不判, 简短文本不判, 代码占比高不误判", () => {
+	assert.equal(isDrifted(driftText), true);
+	assert.equal(isDrifted(okText), false);
+	assert.equal(isDrifted("Check the file."), false, "短句不判");
+	const codeHeavy = "看这个函数：\n```ts\nexport function veryLongEnglishNameForTesting(alpha: string, beta: number) { return alpha.repeat(beta); }\n```\n这里的逻辑不对，要核对调用方。";
+	assert.equal(isDrifted(codeHeavy), false, "代码块去掉后仍是中文");
+});
+
+test("context: 最后一条 assistant 思考漂移时追加中文提醒; 正常时不追加", () => {
+	const ctxHandler = firstHook(loadExtension(), "context")!;
+	const drifted = {
+		messages: [
+			{ role: "user", content: "继续" },
+			{ role: "assistant", content: [{ type: "thinking", thinking: driftText }, { type: "text", text: "ok" }] },
+			{ role: "toolResult", content: [] },
+		],
+	};
+	const ret = ctxHandler(drifted, { hasUI: false });
+	assert.ok(ret && Array.isArray(ret.messages), "应返回 messages");
+	assert.equal(ret.messages.length, 4);
+	const added = ret.messages[3];
+	assert.equal(added.role, "custom");
+	assert.equal(added.customType, DRIFT_CUSTOM_TYPE);
+	assert.equal(added.content, DRIFT_REMINDER);
+	assert.ok(added.content.includes("中文"));
+
+	const normal = {
+		messages: [
+			{ role: "user", content: "继续" },
+			{ role: "assistant", content: [{ type: "thinking", thinking: okText }, { type: "text", text: "好" }] },
+		],
+	};
+	assert.equal(ctxHandler(normal, { hasUI: false }), undefined, "正常思考不注入");
+	assert.equal(ctxHandler({ messages: [{ role: "user", content: "hi" }] }, { hasUI: false }), undefined, "无 assistant 不注入");
+});
+
+test("context: 尾部已是漂移提醒时不重复堆叠", () => {
+	const ctxHandler = firstHook(loadExtension(), "context")!;
+	const msgs = [
+		{ role: "user", content: "继续" },
+		{ role: "assistant", content: [{ type: "thinking", thinking: driftText }] },
+		{ role: "custom", customType: DRIFT_CUSTOM_TYPE, content: DRIFT_REMINDER, display: false, timestamp: 1 },
+	];
+	assert.equal(ctxHandler({ messages: msgs }, { hasUI: false }), undefined);
 });
