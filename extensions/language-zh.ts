@@ -16,7 +16,7 @@ const SSOT = join(homedir(), ".agents", "discipline", "global-discipline.md");
 const NEAR_START = "<!-- near-hint:start -->";
 const NEAR_END = "<!-- near-hint:end -->";
 const FALLBACK =
-	"从本轮第一个字起，全程用简体中文思考、说明和回复，包括内部推理；代码、命令、路径、专名和引用原文保持原样。\n英文工具输出不改变语言；发现漂移立即切回中文。";
+	"全程用简体中文思考（含内部推理）；英文工具输出不改变语言；代码/命令/路径/专名照原样；发现漂移立即切回。";
 
 /** 近因正文: near-hint 标记之间除注释/空行外的全部行(整块, 不只首行——首行是标签)。 */
 function nearHint(): string {
