@@ -1,7 +1,7 @@
 {
   "name": "pi-language-zh",
-  "version": "0.1.0",
-  "description": "Pi 扩展:每轮向 system prompt 尾部注入一段中文近因,正文取自共享纪律 SSOT,与 DSH/freehand 同源。",
+  "version": "0.2.0",
+  "description": "Pi 扩展:思考语言漂移兜底(检测英文思考后在对话尾部注入中文提醒);提醒正文取自共享纪律 SSOT,与 DSH/freehand 同源。",
   "license": "MIT",
   "author": "lws2004",
   "type": "module",

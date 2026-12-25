@@ -1,22 +1,26 @@
 # pi-language-zh
 
-Pi 扩展：中文语言两层防护 —— system 端近因 + 对话尾部漂移兜底。近因正文取自共享纪律 SSOT，与 DSH 的 `dsh-language-zh`、freehand 的 `lang.py` 同源。
+Pi 扩展：思考语言漂移兜底。静态锚点交给 `AGENTS.md` 里的语言纪律条款（全程生效），本扩展只在检测到漂移时补一刀。
 
 ## 机制
 
-`before_agent_start`（每轮 run 触发）把近因写进 `systemPromptOptions.sections.language_near`：
+`context`（每次 LLM 请求前）看最后一条 assistant 消息的 thinking：
 
-- **sections 增量补丁**：Pi 只对变化的 section 发一次 system 消息，保留 KV cache 前缀。不返回 `systemPrompt` / `forceSystemPrompt`（整段替换会每轮 cache miss）。
-- **不注入 message**：不往会话历史写持久化用户消息。DSH 的首步卡片曾因长任务中被英文工具返回淹没、离当前 turn 越来越远而被砍，近因必须每轮随 system 送达。
-- **正文单一源**：从 `~/.agents/discipline/global-discipline.md` 的 `near-hint` 标记读取整块正文（含标签行之间的全部非注释行），三套 agent 共用一份文本，改一处即同步；读不到降级为兜底文本，不阻断加载。
+- 去掉围栏代码块与行内代码后，`CJK + 拉丁字母 >= 60` 且 `CJK 占比 < 10%` 判为漂移
+  （正常中文思考实测 30%–70%，漂移段 0%–9%；去掉代码避免路径/标识符把比例拉低）。
+- 漂移时在 messages 尾部追加一条 `role: "custom"`（转成 user 消息）的中文提醒，等价于用户打断提示；
+  提醒不落盘，模型恢复后自然消失。尾部已有同类提醒时不重复堆叠。
+- 60 秒内首次触发会 `ui.notify` 一次。
+- 无漂移零注入、零开销。
 
-`context`（每次 LLM 请求前）做漂移兜底：
+不做的事：
 
-- 看最后一条 assistant 消息的 thinking，去掉代码块后 CJK 占比 < 10% 且字母数 ≥ 60 判为漂移。
-- 漂移时在 messages 尾部追加一条 `role: "custom"`（转成 user 消息）的中文提醒，等价于用户打断提示；实测 system 端近因压不住长轮漂移，尾部 user 消息才拉得回。提醒不落盘，模型恢复后自然消失。
-- 60 秒内首次触发会 `ui.notify` 一次；尾部已有同类提醒时不重复堆叠。
+- 不注册 `before_agent_start`、不往 system prompt 塞近因：`AGENTS.md` 的语言纪律条款已覆盖静态锚点，
+  单独再注一份既重复又实测压不住长轮漂移。
+- 不注入持久化 message：长任务里会被英文工具返回淹没，离当前 turn 越来越远。
 
-静态锚点由 `~/.pi/agent/APPEND_SYSTEM.md` 承担（全程权重兜底），本扩展补近因层与漂移兜底层，对齐 freehand 的「锚点 + 近因」结构。
+提醒正文从 `~/.agents/discipline/global-discipline.md` 的 `near-hint` 标记读整块正文，与 DSH 的
+`dsh-language-zh`、freehand 的 `lang.py` 同源；读不到降级为兜底文本，不阻断加载。
 
 ## 安装
 
@@ -39,10 +43,11 @@ pi install /Users/lanws/workspace/pi-extensions/pi-language-zh
 
 ```bash
 bun install          # 装 devDependencies（typescript + @types/node）
-bun run test         # 7 项：hook 注册、SSOT 近因整块、无 message、幂等、漂移判定、注入、去重
+bun test             # 5 项：hook 注册、SSOT 提醒正文、漂移判定、注入、去重
 bun run typecheck
 ```
 
 ## 边界
 
-软约束：只降频、不归零。Pi 没有等价的流式中止 hook（`before_provider_request` 只能改请求、拦不住已生成文本），这是与 DSH/freehand 共同的边界。
+软约束：只降频、不归零。Pi 没有等价的流式中止 hook（`before_provider_request` 只能改请求、拦不住已生成文本），
+已生成的英文思考改不了，只能拉回后续请求。这是与 DSH/freehand 共同的边界。

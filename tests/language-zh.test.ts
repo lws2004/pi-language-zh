@@ -42,38 +42,18 @@ function firstHook(hooks: Record<string, ((event: any, ctx: any) => any)[]>, nam
 const driftText = "Let me check the parser again. The current implementation seems wrong because it drops trailing tokens, and I need to verify how the caller handles the fallback path in that case.";
 const okText = "我先看一下解析器的实现，当前看起来有问题：它会丢掉尾部 token。需要确认调用方在 fallback 路径下怎么处理，然后再决定改哪里。";
 
-test("导出为默认函数, 注册 before_agent_start 与 context hook", () => {
+test("导出为默认函数, 只注册 context hook; 不再往 system prompt 注入(AGENTS.md 已有条款)", () => {
 	assert.equal(typeof languageZh, "function");
 	const hooks = loadExtension();
-	assert.equal(typeof firstHook(hooks, "before_agent_start"), "function");
 	assert.equal(typeof firstHook(hooks, "context"), "function");
+	assert.equal(firstHook(hooks, "before_agent_start"), undefined, "不再碰 system prompt");
 });
 
-test("近因从 SSOT 读出整块正文(不能只取首行标签)", () => {
-	const hooks = loadExtension();
-	const handler = firstHook(hooks, "before_agent_start")!;
-	const event: any = { systemPromptOptions: { sections: {} } };
-	handler(event, {});
-	const hint = event.systemPromptOptions.sections.language_near;
-	assert.equal(hint, ssotNearHint());
-	assert.ok(hint.includes("中文"), "近因必须含中文指令");
-	assert.ok(hint.includes("漂移"), "近因必须含漂移纠正句");
-});
-
-test("before_agent_start 不注入 message、不替换 systemPrompt", () => {
-	const handler = firstHook(loadExtension(), "before_agent_start")!;
-	const event: any = { systemPromptOptions: { sections: {} } };
-	const ret = handler(event, {});
-	assert.equal(ret, undefined, "handler 应无返回值");
-	assert.deepEqual(Object.keys(event.systemPromptOptions.sections), ["language_near"]);
-});
-
-test("hook 幂等: 重复触发 sections 仍只有一个键", () => {
-	const handler = firstHook(loadExtension(), "before_agent_start")!;
-	const event: any = { systemPromptOptions: { sections: {} } };
-	handler(event, {});
-	handler(event, {});
-	assert.equal(Object.keys(event.systemPromptOptions.sections).length, 1);
+test("漂移提醒正文来自 SSOT near-hint 整块(不能只取首行标签)", () => {
+	const expected = ssotNearHint();
+	assert.equal(DRIFT_REMINDER, expected);
+	assert.ok(DRIFT_REMINDER.includes("中文"), "提醒必须含中文指令");
+	assert.ok(DRIFT_REMINDER.includes("漂移"), "提醒必须含漂移纠正句");
 });
 
 test("isDrifted: 英文思考判漂移, 中文思考不判, 简短文本不判, 代码占比高不误判", () => {

@@ -1,20 +1,12 @@
-// language-zh: 中文语言两层防护。
+// language-zh: 思考语言漂移兜底。
 //
-// 1) 近因层: 每轮把 SSOT 的中文近因写进 system prompt 尾部(sections 增量补丁, 保留 KV cache)。
-//    正文取共享纪律 SSOT 的 near-hint 标记, 与 DSH 的 dsh-language-zh、freehand 的 lang.py 同源。
-// 2) 漂移兜底层: 检测最后一条 assistant 的 thinking 是否漂成英文, 是则在下一请求的
-//    对话尾部(工具结果之后)追加一条中文提醒 —— 等价于用户打断提示。system 端近因
-//    压不住长轮漂移(实测 deepseek-v4.1-flash-1214 单轮后半 thinking 中文占比跌到 0%),
-//    只有贴在最尾部的 user 消息能拉回。
+// 静态锚点交给 AGENTS.md 里的语言纪律条款(全程生效); 本扩展只做一件系统层做不到的事:
+// 检测最后一条 assistant 的 thinking 是否漂成英文, 是则在下一请求的对话尾部
+// (工具结果之后)追加一条中文提醒 —— 等价于用户打断提示。
 //
-// 为什么近因用 sections 而不是返回 systemPrompt / 注入 message:
-//  - sections 是结构化增量补丁, Pi 只对变化的 section 发一次 system 消息, 保留缓存前缀;
-//    返回 systemPrompt 或 forceSystemPrompt 会整段替换, 每次变化都 cache miss。
-//  - 不返回 message: 那是持久化进会话历史的用户消息, 长任务中会被英文工具返回淹没、
-//    离当前 turn 越来越远 (DSH 的首步卡片因此被砍), 近因必须每轮随 system 送达。
-//
-// 静态锚点仍由 ~/.pi/agent/APPEND_SYSTEM.md 承担(全程权重兜底); 本扩展只补近因层,
-// 对齐 freehand 的 "锚点 + 近因" 结构。
+// 实测 system 端静态提示(放 system prompt 尾部还是 AGENTS.md)都压不住长轮漂移
+// (deepseek-v4.1-flash-1214 单轮后半 thinking 中文占比跌到 0%), 只有贴在最尾部的
+// user 消息拉得回。提醒正文取共享纪律 SSOT 的 near-hint 标记, 与 DSH/freehand 同源。
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -46,11 +38,8 @@ function nearHint(): string {
 	return FALLBACK;
 }
 
-const HINT = nearHint();
-
 export const DRIFT_CUSTOM_TYPE = "language-zh-drift";
-export const DRIFT_REMINDER =
-	"（提醒）你上一轮内部思考漂移成了英文。请立即改回简体中文思考、说明和回复（含内部推理）；代码、命令、路径、专名和引用原文保持原样。";
+export const DRIFT_REMINDER = nearHint();
 /** 漂移判定: 去掉代码后 CJK+拉丁字母 >= 60, 且 CJK 占比 < 10%(正常中文思考实测 30%-70%, 漂移 0%-9%)。 */
 const DRIFT_MIN_LETTERS = 60;
 const DRIFT_MAX_CJK_RATIO = 0.1;
@@ -99,10 +88,6 @@ function driftMessage() {
 
 export default function languageZh(pi: ExtensionAPI) {
 	let lastNotice = 0;
-	pi.on("before_agent_start", (event) => {
-		// sections 每轮新建, 赋值即幂等; 不注入 message, 不碰 systemPrompt 整体。
-		event.systemPromptOptions.sections.language_near = HINT;
-	});
 	pi.on("context", (event, ctx) => {
 		const msgs: any[] = (event as any).messages;
 		if (!Array.isArray(msgs)) return;
