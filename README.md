@@ -8,9 +8,8 @@ Pi 扩展：思考语言漂移兜底。静态锚点交给 `AGENTS.md` 里的语�
 
 - 去掉围栏代码块与行内代码后，`CJK + 拉丁字母 >= 60` 且 `CJK 占比 < 10%` 判为漂移
   （正常中文思考实测 30%–70%，漂移段 0%–9%；去掉代码避免路径/标识符把比例拉低）。
-- 漂移时在 messages 尾部追加一条 `role: "custom"`（转成 user 消息）的中文提醒，等价于用户打断提示；
-  提醒不落盘，模型恢复后自然消失。尾部已有同类提醒时不重复堆叠。
-- 60 秒内首次触发会 `ui.notify` 一次。
+- 漂移时在 messages 尾部追加一条 `role: "custom"`、`display: false` 的中文提醒（`transformContext` 转成 user 文本进模型上下文），等价于用户打断提示；
+  `display: false` 使交互界面完全不渲染它（用户无感），且不调 `ui.notify`。提醒不落盘，模型恢复后自然消失。尾部已有同类提醒时不重复堆叠。
 - 无漂移零注入、零开销。
 
 不做的事：
@@ -20,7 +19,7 @@ Pi 扩展：思考语言漂移兜底。静态锚点交给 `AGENTS.md` 里的语�
 - 不注入持久化 message：长任务里会被英文工具返回淹没，离当前 turn 越来越远。
 
 提醒正文从 `~/.agents/discipline/global-discipline.md` 的 `near-hint` 标记读整块正文，与 DSH 的
-`dsh-language-zh`、freehand 的 `lang.py` 同源；读不到降级为兜底文本，不阻断加载。
+`dsh-language-zh`、Freehand 的 `atools hook post-bash`（经 append_note 注入）同源；读不到降级为兜底文本，不阻断加载。
 
 ## 安装
 
