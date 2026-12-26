@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const SSOT = join(homedir(), ".agents", "discipline", "global-discipline.md");
@@ -36,6 +37,23 @@ function nearHint(): string {
 		// SSOT 缺失/不可读时降级为兜底文本, 不阻断扩展加载。
 	}
 	return FALLBACK;
+}
+
+const ATOOLS_LANG = process.env.ATOOLS_LANG_BIN || "/Users/lanws/.local/bin/atools";
+
+/** 共享判定核心(atools lang evaluate)：与 Freehand/DSH 同阈值与连续漂移升级节奏。 */
+function evaluateShared(input: any): any {
+	try {
+		const out = execFileSync(ATOOLS_LANG, ["lang", "evaluate"], {
+			input: JSON.stringify(input),
+			encoding: "utf8",
+			timeout: 2000,
+			stdio: ["pipe", "pipe", "ignore"],
+		});
+		return JSON.parse(out);
+	} catch {
+		return null;
+	}
 }
 
 export const DRIFT_CUSTOM_TYPE = "language-zh-drift";
@@ -86,27 +104,67 @@ function driftMessage() {
 	} as any;
 }
 
+/** 从 pi 会话消息重建共享核心状态；turn 按 assistant 序号推进。 */
+function deriveState(msgs: any[], lastIdx: number) {
+	let turn = 0;
+	let consecutive = 0;
+	let reminded = false;
+	let reminders = 0;
+	for (let i = 0; i <= lastIdx; i++) {
+		const m = msgs[i];
+		if (m?.role === "assistant") {
+			turn += 1;
+			const txt = thinkingText(m);
+			if (txt && !isDrifted(txt)) {
+				consecutive = 0;
+				reminded = false;
+				reminders = 0;
+			} else if (i < lastIdx && txt && isDrifted(txt)) {
+				consecutive += 1;
+			}
+		} else if (i !== lastIdx && m?.role === "custom" && m?.customType === DRIFT_CUSTOM_TYPE) {
+			reminded = true;
+			reminders += 1;
+		}
+	}
+	const seen = Math.max(1, turn);
+	return {
+		turn: seen + 1,
+		core: {
+			reminded_turn: reminded ? seen : null,
+			consecutive_drift: consecutive,
+			last_seen_turn: seen,
+			reminders,
+		},
+	};
+}
+
 export default function languageZh(pi: ExtensionAPI) {
 	let lastNotice = 0;
 	pi.on("context", (event, ctx) => {
 		const msgs: any[] = (event as any).messages;
 		if (!Array.isArray(msgs)) return;
-		let last: any;
+		let lastIdx = -1;
 		for (let i = msgs.length - 1; i >= 0; i--) {
 			if (msgs[i]?.role === "assistant") {
-				last = msgs[i];
+				lastIdx = i;
 				break;
 			}
 		}
-		if (!last || !isDrifted(thinkingText(last))) return;
+		if (lastIdx < 0) return;
+		const reasoning = thinkingText(msgs[lastIdx]);
+		if (!isDrifted(reasoning)) return;
 		// 尾部已是提醒则不重复堆叠。
 		const tail = msgs[msgs.length - 1];
 		if (tail?.role === "custom" && tail.customType === DRIFT_CUSTOM_TYPE) return;
+		const st = deriveState(msgs, lastIdx);
+		const r = evaluateShared({ turn: st.turn, reasoning, base_hint: DRIFT_REMINDER, state: st.core });
+		if (!r || !r.inject) return;
 		const c = ctx as any;
 		if (c?.hasUI && Date.now() - lastNotice > 60_000) {
 			lastNotice = Date.now();
 			c.ui.notify("检测到思考语言漂移, 已在对话尾部注入中文提醒", "warning");
 		}
-		return { messages: [...msgs, driftMessage()] };
+		return { messages: [...msgs, { ...driftMessage(), content: String(r.text || DRIFT_REMINDER) }] };
 	});
 }

@@ -101,3 +101,22 @@ test("context: 尾部已是漂移提醒时不重复堆叠", () => {
 	];
 	assert.equal(ctxHandler({ messages: msgs }, { hasUI: false }), undefined);
 });
+
+test("连续漂移走共享核心升级提醒", () => {
+	let handler: any = null;
+	const pi: any = { on: (evt: string, fn: any) => { if (evt === "context") handler = fn; } };
+	languageZh(pi);
+	const assistant = (thinking: string) => ({ role: "assistant", content: [{ type: "thinking", thinking }] });
+	const drift = driftText;
+	const custom = () => ({ role: "custom", customType: DRIFT_CUSTOM_TYPE, content: DRIFT_REMINDER });
+	const base: any[] = [{ role: "user", content: "hi" }, assistant(drift)];
+	const out1 = handler({ messages: base }, { hasUI: false });
+	assert.equal(out1?.messages?.length, 3, "原始 2 条 + 首次提醒 1 条");
+	const s2 = [...base, custom(), assistant(drift)];
+	const out2 = handler({ messages: s2 }, { hasUI: false });
+	assert.equal(out2, undefined, "首轮后隔两轮再升级");
+	const s3 = [...s2, assistant(drift)];
+	const out3 = handler({ messages: s3 }, { hasUI: false });
+	assert.equal(out3?.messages?.length, 6, "原始 5 条 + 升级提醒 1 条");
+	assert.match(out3.messages.at(-1).content, /连续/);
+});
