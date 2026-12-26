@@ -44,7 +44,8 @@ const ATOOLS_LANG = process.env.ATOOLS_LANG_BIN || "/Users/lanws/.local/bin/atoo
 /** 共享判定核心(atools lang evaluate)：与 Freehand/DSH 同阈值与连续漂移升级节奏。 */
 function evaluateShared(input: any): any {
 	try {
-		const out = execFileSync(ATOOLS_LANG, ["lang", "evaluate"], {
+		const sub = input?.cmd === "step" ? "step" : input?.cmd === "stats" ? "stats" : "evaluate";
+		const out = execFileSync(ATOOLS_LANG, ["lang", sub], {
 			input: JSON.stringify(input),
 			encoding: "utf8",
 			timeout: 2000,
@@ -58,32 +59,6 @@ function evaluateShared(input: any): any {
 
 export const DRIFT_CUSTOM_TYPE = "language-zh-drift";
 export const DRIFT_REMINDER = nearHint();
-/** 漂移判定: 去掉代码后 CJK+拉丁字母 >= 60, 且 CJK 占比 < 10%(正常中文思考实测 30%-70%, 漂移 0%-9%)。 */
-const DRIFT_MIN_LETTERS = 60;
-const DRIFT_MAX_CJK_RATIO = 0.1;
-
-/** 去掉围栏代码块与行内代码, 避免代码/路径/标识符把中文占比拉低。 */
-function stripCode(text: string): string {
-	return text.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "");
-}
-
-export function cjkStats(text: string): { cjk: number; latin: number; ratio: number } {
-	const t = stripCode(text);
-	let cjk = 0;
-	let latin = 0;
-	for (const ch of t) {
-		const cp = ch.codePointAt(0)!;
-		if (cp >= 0x4e00 && cp <= 0x9fff) cjk++;
-		else if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a)) latin++;
-	}
-	const n = cjk + latin;
-	return { cjk, latin, ratio: n ? cjk / n : 1 };
-}
-
-export function isDrifted(thinking: string): boolean {
-	const { cjk, latin, ratio } = cjkStats(thinking);
-	return cjk + latin >= DRIFT_MIN_LETTERS && ratio < DRIFT_MAX_CJK_RATIO;
-}
 
 function thinkingText(message: any): string {
 	const content = message?.content;
@@ -104,62 +79,31 @@ function driftMessage() {
 	} as any;
 }
 
-/** 从 pi 会话消息重建共享核心状态；turn 按 assistant 序号推进。 */
-function deriveState(msgs: any[], lastIdx: number) {
-	let turn = 0;
-	let consecutive = 0;
-	let reminded = false;
-	let reminders = 0;
-	for (let i = 0; i <= lastIdx; i++) {
-		const m = msgs[i];
-		if (m?.role === "assistant") {
-			turn += 1;
-			const txt = thinkingText(m);
-			if (txt && !isDrifted(txt)) {
-				consecutive = 0;
-				reminded = false;
-				reminders = 0;
-			} else if (i < lastIdx && txt && isDrifted(txt)) {
-				consecutive += 1;
-			}
-		} else if (i !== lastIdx && m?.role === "custom" && m?.customType === DRIFT_CUSTOM_TYPE) {
-			reminded = true;
-			reminders += 1;
-		}
-	}
-	const seen = Math.max(1, turn);
-	return {
-		turn: seen + 1,
-		core: {
-			reminded_turn: reminded ? seen : null,
-			consecutive_drift: consecutive,
-			last_seen_turn: seen,
-			reminders,
-		},
-	};
+export function isDrifted(thinking: string): boolean {
+	const r = evaluateShared({ cmd: "evaluate", turn: 1, reasoning: thinking, base_hint: "", state: {} });
+	return r?.drifted === true;
+}
+export function cjkStats(text: string): { cjk: number; latin: number; ratio: number } {
+	const t = text.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "");
+	return evaluateShared({ cmd: "stats", text: t }) ?? { cjk: 0, latin: 0, ratio: 1 };
 }
 
 export default function languageZh(pi: ExtensionAPI) {
 	let lastNotice = 0;
+	let state: any = {};
 	pi.on("context", (event, ctx) => {
 		const msgs: any[] = (event as any).messages;
 		if (!Array.isArray(msgs)) return;
 		let lastIdx = -1;
 		for (let i = msgs.length - 1; i >= 0; i--) {
-			if (msgs[i]?.role === "assistant") {
-				lastIdx = i;
-				break;
-			}
+			if (msgs[i]?.role === "assistant") { lastIdx = i; break; }
 		}
 		if (lastIdx < 0) return;
-		const reasoning = thinkingText(msgs[lastIdx]);
-		if (!isDrifted(reasoning)) return;
-		// 尾部已是提醒则不重复堆叠。
-		const tail = msgs[msgs.length - 1];
-		if (tail?.role === "custom" && tail.customType === DRIFT_CUSTOM_TYPE) return;
-		const st = deriveState(msgs, lastIdx);
-		const r = evaluateShared({ turn: st.turn, reasoning, base_hint: DRIFT_REMINDER, state: st.core });
-		if (!r || !r.inject) return;
+		if (msgs.slice(-1)[0]?.role === "custom" && msgs.slice(-1)[0]?.customType === DRIFT_CUSTOM_TYPE) return;
+		const r = evaluateShared({ cmd: "step", reasoning: thinkingText(msgs[lastIdx]), base_hint: DRIFT_REMINDER, state });
+		if (!r) return; // 共享核心不可用静默
+		state = r.state;
+		if (!r.inject) return;
 		const c = ctx as any;
 		if (c?.hasUI && Date.now() - lastNotice > 60_000) {
 			lastNotice = Date.now();
