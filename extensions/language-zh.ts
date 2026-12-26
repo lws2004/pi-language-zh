@@ -89,7 +89,6 @@ export function cjkStats(text: string): { cjk: number; latin: number; ratio: num
 }
 
 export default function languageZh(pi: ExtensionAPI) {
-	let lastNotice = 0;
 	const states = new Map<string, any>();
 	pi.on("context", (event, ctx) => {
 		const msgs: any[] = (event as any).messages;
@@ -108,10 +107,6 @@ export default function languageZh(pi: ExtensionAPI) {
 		states.set(key, r.state);
 		if (!r.inject) return;
 		const c = ctx as any;
-		if (c?.hasUI && Date.now() - lastNotice > 60_000) {
-			lastNotice = Date.now();
-			c.ui.notify("检测到思考语言漂移, 已在对话尾部注入中文提醒", "warning");
-		}
 		return { messages: [...msgs, { ...driftMessage(), content: String(r.text || DRIFT_REMINDER) }] };
 	});
 }

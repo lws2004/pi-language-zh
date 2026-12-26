@@ -1,6 +1,6 @@
 {
   "name": "pi-language-zh",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Pi 扩展:思考语言漂移兜底(检测英文思考后在对话尾部注入中文提醒);提醒正文取自共享纪律 SSOT,与 DSH/freehand 同源。",
   "license": "MIT",
   "author": "lws2004",
