@@ -90,7 +90,7 @@ export function cjkStats(text: string): { cjk: number; latin: number; ratio: num
 
 export default function languageZh(pi: ExtensionAPI) {
 	let lastNotice = 0;
-	let state: any = {};
+	const states = new Map<string, any>();
 	pi.on("context", (event, ctx) => {
 		const msgs: any[] = (event as any).messages;
 		if (!Array.isArray(msgs)) return;
@@ -100,9 +100,12 @@ export default function languageZh(pi: ExtensionAPI) {
 		}
 		if (lastIdx < 0) return;
 		if (msgs.slice(-1)[0]?.role === "custom" && msgs.slice(-1)[0]?.customType === DRIFT_CUSTOM_TYPE) return;
+		const c0 = ctx as any;
+		const key = c0?.sessionManager?.getSessionFile?.() || c0?.sessionFile || "default";
+		const state = states.get(key) ?? {};
 		const r = evaluateShared({ cmd: "step", reasoning: thinkingText(msgs[lastIdx]), base_hint: DRIFT_REMINDER, state });
 		if (!r) return; // 共享核心不可用静默
-		state = r.state;
+		states.set(key, r.state);
 		if (!r.inject) return;
 		const c = ctx as any;
 		if (c?.hasUI && Date.now() - lastNotice > 60_000) {
